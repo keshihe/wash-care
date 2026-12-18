@@ -373,6 +373,8 @@ window.__addSession = async (customerId) => {
 window.__createCustomer = async () => {
   const name = document.getElementById('nc-name').value.trim();
   if (!name) return toast('先填客户称呼');
+  toast('正在建档…');
+  try {
   const customer = await store.createCustomer({
     name, phone: document.getElementById('nc-phone').value.trim(),
     tattooPart: document.getElementById('nc-part').value,
@@ -386,6 +388,7 @@ window.__createCustomer = async () => {
   });
   LAST_LINK = `${location.origin}${location.pathname}?c=${customer.token}`;
   S = await store.loadShop(); toast('建档成功'); renderShop();
+  } catch (e) { toast('建档失败：' + (e.message || e) + '（试试退出店家端重新登录）'); }
 };
 window.__copyText = async (t) => { try { await navigator.clipboard.writeText(t); toast('已复制'); } catch { toast('复制失败，请长按链接手动复制'); } };
 window.__copyLink = (token) => window.__copyText(`${location.origin}${location.pathname}?c=${token}`);

@@ -1,9 +1,9 @@
-import { CONFIG } from './config.js';
-import { store, isDemo } from './store.js';
+import { CONFIG } from './config.js?v=20261219-1';
+import { store, isDemo } from './store.js?v=20261219-1';
 import {
   daysSince, recoveryStage, reviewWindow, packageRemaining,
   photoSlots, comparableSlots, generateTodos, fmtDate, addDays,
-} from './logic.js';
+} from './logic.js?v=20261219-1';
 
 const $app = document.getElementById('app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -17,6 +17,67 @@ let COMPARE = { a: 0, b: 1 };
 let REPLY_TO = null;   // 店家回复目标 customerId
 let LAST_LINK = null;  // 刚建档生成的链接
 let SHOW_FUTURE = false;
+
+/* ================= 添加到桌面（PWA） ================= */
+const CUSTOMER_TOKEN_KEY = 'washcare_customer_token';
+let deferredInstallPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  if (ME) renderCustomer();
+});
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+  toast('已添加到桌面，以后点图标就能进');
+  if (ME) renderCustomer();
+});
+const isStandalone = () =>
+  window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+const isWeChat = () => /MicroMessenger/i.test(navigator.userAgent);
+const isIOS = () => /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isAndroid = () => /Android/i.test(navigator.userAgent);
+function installCardHTML() {
+  if (isStandalone()) return '';
+  let guide;
+  if (isWeChat()) guide = '先点右上角「…」→「在浏览器打开」，再按浏览器里的提示添加到桌面。';
+  else if (isIOS()) guide = '点浏览器底部「分享」按钮 →「添加到主屏幕」，桌面上就会多一个「洗后陪伴」图标。添加后第一次打开时，把店里发的专属链接粘贴进去一次，以后点图标直接进你的页面。';
+  else if (isAndroid()) guide = '点浏览器菜单「⋮」→「安装应用」或「添加到主屏幕」，桌面上就会多一个「洗后陪伴」图标，以后点图标直接进你的页面。';
+  else guide = '点浏览器地址栏右侧的安装图标，或在浏览器菜单里选「安装应用 / 添加到桌面」。';
+  return `<div class="card install-card"><h2>📱 添加到手机桌面</h2>
+    <p class="muted">像 App 一样打开，不用每次翻微信找链接，也不用下载安装包。</p>
+    ${deferredInstallPrompt ? '<button class="primary" style="width:100%" onclick="window.__installApp()">添加到桌面</button>' : `<p class="muted" style="margin:0">${guide}</p>`}
+    </div>`;
+}
+window.__installApp = async () => {
+  if (!deferredInstallPrompt) return;
+  deferredInstallPrompt.prompt();
+  const choice = await deferredInstallPrompt.userChoice.catch(() => null);
+  if (choice && choice.outcome === 'accepted') toast('正在添加到桌面…');
+  deferredInstallPrompt = null;
+  if (ME) renderCustomer();
+};
+function savedCustomerToken() {
+  try { return localStorage.getItem(CUSTOMER_TOKEN_KEY); } catch { return null; }
+}
+function rememberCustomerToken(token) {
+  try { localStorage.setItem(CUSTOMER_TOKEN_KEY, token); } catch { /* 隐私模式下忽略 */ }
+}
+window.__forgetDevice = () => {
+  try { localStorage.removeItem(CUSTOMER_TOKEN_KEY); } catch { /* 忽略 */ }
+  location.href = location.pathname;
+};
+window.__enterByLink = () => {
+  const raw = document.getElementById('enter-link').value.trim();
+  if (!raw) return toast('先粘贴店里发的专属链接');
+  let token = raw;
+  try {
+    const u = new URL(raw);
+    token = u.searchParams.get('c') || '';
+  } catch { /* 不是完整链接时按 token 本身处理 */ }
+  if (!token) return toast('这个链接里没有客户信息，请复制完整链接再试');
+  location.href = `${location.pathname}?c=${encodeURIComponent(token)}`;
+};
 
 function toast(t) {
   const el = document.getElementById('toast');
@@ -50,9 +111,12 @@ async function compressImage(file, maxSize = 1200, quality = 0.82) {
 function renderLanding() {
   $app.innerHTML = `${header('洗后陪伴 · 试点版')}
   <div class="card hero"><h2>洗完之后，不用再靠猜</h2>
-    <p class="muted">护理提醒、每次恢复后的照片对比、复诊窗口预约、随时拍照问师傅，都在你专属的页面里。客户不用下载、不用注册，点店里发的链接就能进。</p></div>
-  <div class="card"><h2>我是客户</h2><p class="muted">请点店里发给你的专属链接进入。${isDemo ? '演示：下面按钮进入示例客户页面。' : ''}</p>
-    ${isDemo ? '<button class="primary" style="width:100%" onclick="location.search=\'?c=demo-xiaobi\'">进入示例客户页面</button>' : ''}</div>
+    <p class="muted">护理提醒、每次恢复后的照片对比、复诊窗口预约、随时拍照问师傅，都在你专属的页面里。客户不用下载、不用注册，点店里发的链接就能进，还可以添加到手机桌面，像 App 一样打开。</p></div>
+  <div class="card"><h2>我是客户</h2><p class="muted">请点店里发给你的专属链接进入。第一次从桌面图标打开时，把专属链接粘贴到下面一次，以后点图标直接进。${isDemo ? '演示：下面按钮进入示例客户页面。' : ''}</p>
+    ${isDemo ? '<button class="primary" style="width:100%" onclick="location.search=\'?c=demo-xiaobi\'">进入示例客户页面</button>' : `
+    <input type="text" id="enter-link" placeholder="粘贴店里发的专属链接">
+    <div style="height:10px"></div><button class="primary" style="width:100%" onclick="window.__enterByLink()">进入我的页面</button>`}</div>
+  ${installCardHTML()}
   <div class="card"><h2>我是店家</h2><p class="muted">待办工作台、建档生成客户链接、回复客户提问。</p>
     <button class="soft" style="width:100%" onclick="location.hash=\'#shop\';location.reload()">进入店家端</button>
     ${isDemo ? '<p class="muted" style="margin-top:10px">演示 PIN：' + esc(CONFIG.demoShopPin) + '（仅演示，正式版邮箱登录）</p><button class="ghost small" onclick="window.__resetDemo()">重置演示数据</button>' : ''}</div>`;
@@ -90,6 +154,7 @@ function pageHome() {
     <div class="row muted"><span>清洗日 ${last ? esc(last.date) : '-'}</span>
     <span>${win ? (win.status === 'before' ? `预计复诊窗口：还剩约 ${win.daysToStart}–${win.daysToEnd} 天` : win.status === 'in' ? '已到复诊窗口，可以预约了' : '已过复诊窗口，请尽快联系店里') : ''}</span></div>
     <p class="muted" style="margin:8px 0 0">窗口为区间估计，最终由师傅看恢复情况确认。</p></div>
+  ${installCardHTML()}
   <div class="card"><h2>今天要做</h2><p class="muted">护理文案为模板占位，正式上线前由师傅逐条审核。</p>
     ${stage.tips.map((tip, i) => {
       const done = S.checkins.some((x) => x.customerId === ME.id && x.date === todayStr && x.taskIndex === i && x.done);
@@ -251,9 +316,11 @@ function pageMine() {
   <div class="card"><h2>洗纹知识</h2>
     ${KNOWLEDGE.map(([q, a]) => `<details><summary>${esc(q)}</summary><p class="muted">${esc(a)}</p></details>`).join('')}
     <p class="muted">科普内容正式上线前由师傅审核，注明来源，不构成医疗诊断。</p></div>
+  ${installCardHTML()}
   <div class="card"><h2>联系店里</h2>
     <p class="muted">📍 ${esc(S.shop.address)}<br>🚇 ${esc(S.shop.route)}${S.shop.phone ? '<br>☎️ ' + esc(S.shop.phone) : ''}</p>
-    <button class="ghost small" onclick="location.hash='#shop';location.reload()">店家入口</button></div>`);
+    <button class="ghost small" onclick="location.hash='#shop';location.reload()">店家入口</button>
+    <button class="ghost small" onclick="window.__forgetDevice()">退出此设备</button></div>`);
 }
 window.__consent = async (key, val) => { await store.setConsent(ME.id, { [key]: val }); S = await store.loadCustomer(TOKEN); toast('已保存'); renderCustomer(); };
 window.__sign = async (key) => { await store.setConsent(ME.id, { [key]: fmtDate(new Date()) }); S = await store.loadCustomer(TOKEN); toast('已确认留档'); renderCustomer(); };
@@ -334,7 +401,7 @@ function renderShop() {
       ${LAST_LINK ? `<div style="margin-top:16px"><h3>客户专属链接（发微信给客户）</h3>
         <div class="linkbox">${esc(LAST_LINK)}</div>
         <div style="height:10px"></div><button class="soft" style="width:100%" onclick="window.__copyText('${esc(LAST_LINK)}')">复制链接</button>
-        <div class="qrbox" style="margin-top:12px"><div id="qr"></div><div class="muted">二维码（联网时生成，店里贴码/当面扫）</div></div></div>` : ''}
+        <div class="qrbox" style="margin-top:12px"><div id="qr"></div><div class="muted">二维码（当面扫这个码打开）</div></div></div>` : ''}
       </div>`;
   }
   $app.innerHTML = `${header('店家端 · 待办/客户/建档')}
@@ -392,29 +459,60 @@ window.__createCustomer = async () => {
 };
 window.__copyText = async (t) => { try { await navigator.clipboard.writeText(t); toast('已复制'); } catch { toast('复制失败，请长按链接手动复制'); } };
 window.__copyLink = (token) => window.__copyText(`${location.origin}${location.pathname}?c=${token}`);
+const QR_SOURCES = [
+  'https://cdn.bootcdn.net/ajax/libs/qrcodejs/1.0.0/qrcode.min.js',
+  'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js',
+  'https://fastly.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js',
+  'https://unpkg.com/qrcode@1.5.3/build/qrcode.min.js',
+  'https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js',
+];
+function loadScript(src, timeoutMs = 4000) {
+  return new Promise((res, rej) => {
+    const s = document.createElement('script');
+    const timer = setTimeout(() => { s.remove(); rej(new Error('timeout')); }, timeoutMs);
+    s.src = src;
+    s.onload = () => { clearTimeout(timer); res(); };
+    s.onerror = () => { clearTimeout(timer); s.remove(); rej(new Error('load failed')); };
+    document.head.appendChild(s);
+  });
+}
 async function drawQR(text) {
   const el = document.getElementById('qr');
   if (!el) return;
-  try {
-    if (!window.QRCode) await new Promise((res, rej) => {
-      const s = document.createElement('script');
-      s.src = 'https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js';
-      s.onload = res; s.onerror = rej; document.head.appendChild(s);
-    });
-    const canvas = document.createElement('canvas');
-    await window.QRCode.toCanvas(canvas, text, { width: 180, margin: 1 });
-    el.innerHTML = ''; el.appendChild(canvas);
-  } catch { el.innerHTML = '<span class="muted">二维码需联网生成，离线时请直接发链接</span>'; }
+  el.innerHTML = '<span class="muted">二维码生成中…</span>';
+  for (const src of QR_SOURCES) {
+    try {
+      if (!window.QRCode) await loadScript(src);
+      if (typeof window.QRCode?.toCanvas === 'function') {
+        const canvas = document.createElement('canvas');
+        await window.QRCode.toCanvas(canvas, text, { width: 180, margin: 1 });
+        el.innerHTML = ''; el.appendChild(canvas);
+      } else if (typeof window.QRCode === 'function') {
+        el.innerHTML = '';
+        new window.QRCode(el, { text, width: 180, height: 180, correctLevel: window.QRCode.CorrectLevel?.M });
+      } else {
+        throw new Error('QRCode unavailable');
+      }
+      return;
+    } catch { window.QRCode = undefined; }
+  }
+  el.innerHTML = '<span class="muted">二维码生成失败，请直接复制上面的链接发给客户</span>';
 }
 
 /* ================= 初始化 ================= */
 (async function init() {
   const params = new URLSearchParams(location.search);
-  TOKEN = params.get('c');
+  const urlToken = params.get('c');
+  TOKEN = urlToken || (location.hash === '#shop' ? null : savedCustomerToken());
   try {
     if (TOKEN) {
       S = await store.loadCustomer(TOKEN);
-      if (!S) { $app.innerHTML = `${header('洗后陪伴')}<div class="card err">这个链接无效或已失效，请联系店里重新发一个。</div>`; return; }
+      if (!S) {
+        if (!urlToken) { window.__forgetDevice(); return; }
+        $app.innerHTML = `${header('洗后陪伴')}<div class="card err">这个链接无效或已失效，请联系店里重新发一个。</div>`;
+        return;
+      }
+      rememberCustomerToken(TOKEN);
       ME = S.me; renderCustomer();
     } else if (location.hash === '#shop') {
       if (isDemo && sessionStorage.getItem('washcare_shop')) { S = await store.loadShop(); renderShop(); }

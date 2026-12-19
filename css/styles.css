@@ -85,6 +85,8 @@ summary{font-weight:700;cursor:pointer;font-size:14px}
 .toast{position:fixed;left:50%;bottom:104px;transform:translateX(-50%);background:#3d3831;color:#fff;padding:12px 18px;border-radius:14px;font-size:14px;display:none;z-index:50;max-width:90vw;text-align:center}
 .qrbox{text-align:center;padding:14px;background:#fdf6ec;border-radius:16px}
 .qrbox canvas,.qrbox img{max-width:180px}
+#qr>*{margin:0 auto}
 .linkbox{word-break:break-all;background:#fdf6ec;border-radius:12px;padding:11px;font-size:13px}
 .err{background:#ffe3e0;border-color:#ffc4bd;color:#8c2f24}
+.install-card{background:linear-gradient(135deg,#fff3d6,#e6f3fd);border:0}
 </style>

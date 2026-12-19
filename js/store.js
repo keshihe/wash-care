@@ -1,8 +1,8 @@
 // 数据层抽象：demo 本地模式 + supabase 云端模式，UI 只调这里的方法。
 // 安全原则：前端只有 anon key；客户凭专属 token 经数据库 RPC 访问自己的档案；
 // 店家登录后由 RLS 保证只能看自己店的客户。service_role key 永不进前端。
-import { CONFIG } from './config.js';
-import { fmtDate, addDays, generateToken } from './logic.js';
+import { CONFIG } from './config.js?v=20261219-1';
+import { fmtDate, addDays, generateToken } from './logic.js?v=20261219-1';
 
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 const nowISO = () => new Date().toISOString();

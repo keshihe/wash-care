@@ -1,9 +1,9 @@
 // 洗后陪伴 Service Worker：借鉴 Workbox 的分层缓存思路，纯原生实现，不依赖 CDN。
 // 页面和代码走 network-first（有网永远拿新版，断网才用缓存），图标走 cache-first。
 // 跨域请求（Supabase 数据/照片）一律不缓存，避免客户数据留在缓存里。
-const CACHE = 'wash-care-v20261223-1';
+const CACHE = 'wash-care-v20261223-2';
 const SHELL = ['./', './index.html', './manifest.webmanifest',
-  './css/styles.css?v=20261223-1', './js/app.js?v=20261223-1',
+  './css/styles.css?v=20261223-2', './js/app.js?v=20261223-2',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()).catch(() => self.skipWaiting()));

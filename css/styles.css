@@ -114,3 +114,15 @@ main>*{animation:fadeUp .35s ease both}
 @keyframes fadeUp{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 button{transition:transform .12s ease,opacity .12s ease}
 button:active{transform:scale(.98)}
+
+/* v3: 同角度相机 / 参数面板 */
+.camera-modal{position:fixed;inset:0;background:#141210;z-index:80;display:flex;flex-direction:column;padding:16px}
+.camera-stage{position:relative;flex:1;border-radius:20px;overflow:hidden;background:#000}
+.camera-stage video,.camera-stage img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.camera-stage img{pointer-events:none}
+.camera-frame{position:absolute;inset:12% 10%;border:2px dashed #ffffffcc;border-radius:18px;pointer-events:none}
+.camera-bar{display:flex;align-items:center;gap:12px;color:#fff;margin-top:14px;font-size:13px}
+.camera-bar input{flex:1}
+.camera-tip{color:#ffffffb8;text-align:center;font-size:13px;margin:8px 0}
+.camera-actions{display:grid;grid-template-columns:1fr 2fr;gap:12px;padding-bottom:env(safe-area-inset-bottom)}
+.param-panel{margin-top:12px;background:#fdf6ec;border:1px solid var(--line);border-radius:16px;padding:14px}

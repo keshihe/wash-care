@@ -1,9 +1,9 @@
-import { CONFIG } from './config.js?v=20261223-1';
-import { store, isDemo } from './store.js?v=20261223-1';
+import { CONFIG } from './config.js?v=20261223-2';
+import { store, isDemo } from './store.js?v=20261223-2';
 import {
   daysSince, recoveryStage, reviewWindow, packageRemaining,
   photoSlots, comparableSlots, generateTodos, fmtDate, addDays, checkinStreak, shopStats,
-} from './logic.js?v=20261223-1';
+} from './logic.js?v=20261223-2';
 
 const $app = document.getElementById('app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -20,6 +20,11 @@ let SHOW_FUTURE = false;
 let CUSTOMER_QUERY = '';
 let CUSTOMER_FILTER = 'all';
 let LAST_CUSTOMER = null;
+let PARAM_FOR = null;
+let PRIVACY_BAR = false;
+let PRIVACY_Y = 50;
+let camStream = null;
+window.__setPrivacy = (on, y) => { if (on !== null) PRIVACY_BAR = on; if (y !== null) PRIVACY_Y = y; };
 
 /* ================= 添加到桌面（PWA） ================= */
 const CUSTOMER_TOKEN_KEY = 'washcare_customer_token';
@@ -134,13 +139,11 @@ window.__downloadICS = (date, time, title) => {
   toast('已生成日历提醒，打开文件添加到手机日历');
 };
 window.__shareCompare = async () => {
-  const photoOf = (i) => S.photos.find((x) => x.customerId === ME.id && x.sessionIndex === i);
-  const a = photoOf(COMPARE.a); const b = photoOf(COMPARE.b);
-  if (!a?.dataUrl || !b?.dataUrl) return toast('这两张还没有真实照片，上传后才能生成对比图');
   toast('正在生成对比图…');
   try {
-    const load = (src) => new Promise((res, rej) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => res(i); i.onerror = rej; i.src = src; });
-    const [ia, ib] = await Promise.all([load(a.dataUrl), load(b.dataUrl)]);
+    const imgs = await loadCompareImages();
+    if (!imgs) return;
+    const [ia, ib] = imgs;
     const cv = document.createElement('canvas'); cv.width = 1080; cv.height = 1350;
     const ctx = cv.getContext('2d');
     const grad = ctx.createLinearGradient(0, 0, 1080, 1350);
@@ -157,6 +160,7 @@ window.__shareCompare = async () => {
       ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh); ctx.restore();
     };
     drawCover(ia, 60, 210, 465, 880); drawCover(ib, 555, 210, 465, 880);
+    drawPrivacyBar(ctx, 60, 210, 465, 880); drawPrivacyBar(ctx, 555, 210, 465, 880);
     ctx.font = 'bold 38px sans-serif'; ctx.fillStyle = '#3d3831';
     ctx.fillText(COMPARE.a === 0 ? '清洗前' : `第${COMPARE.a}次恢复后`, 292, 1160);
     ctx.fillText(COMPARE.b === 0 ? '清洗前' : `第${COMPARE.b}次恢复后`, 787, 1160);
@@ -188,6 +192,156 @@ const REPLY_TEMPLATES = [
   '先不要自己处理，拍张清晰照片发我，并告诉我从什么时候开始的。',
 ];
 window.__fillReply = (i) => { document.getElementById('reply-text').value = REPLY_TEMPLATES[i]; };
+
+
+/* ================= v3：清洗参数 / 同角度相机 / 动态对比 ================= */
+function parseParams(note) {
+  try { const o = JSON.parse(note || ''); return o && typeof o === 'object' ? o : null; } catch { return null; }
+}
+function paramsText(note) {
+  const o = parseParams(note);
+  if (!o) return note || '';
+  return [o.device, o.wavelength && `${o.wavelength}nm`, o.fluence && `${o.fluence}J/cm²`,
+    o.spot && `光斑${o.spot}mm`, o.passes && `${o.passes}遍`, o.remark].filter(Boolean).join(' · ');
+}
+window.__toggleParams = (id) => { PARAM_FOR = PARAM_FOR === id ? null : id; renderShop(); };
+window.__saveSessionParams = async (customerId) => {
+  const val = (id) => document.getElementById(id).value.trim();
+  const params = { device: val('pm-device'), wavelength: val('pm-wave'), fluence: val('pm-fluence'),
+    spot: val('pm-spot'), passes: val('pm-passes'), remark: val('pm-remark') };
+  if (!confirm('确认把今天记为该客户的新一次清洗，并保存这组参数？')) return;
+  try {
+    await store.addSession(customerId, fmtDate(new Date()), JSON.stringify(params));
+    PARAM_FOR = null;
+    S = await store.loadShop(); toast('已记录本次清洗和参数'); renderShop();
+  } catch (e) { toast('保存失败：' + (e.message || e)); }
+};
+function paramPanel(c) {
+  const ss = S.sessions.filter((x) => x.customerId === c.id).sort((a, b) => b.index - a.index);
+  const last = parseParams(ss[0]?.note) || {};
+  const sel = (id, options, cur) => `<select id="${id}">${options.map((o) =>
+    `<option ${String(cur || '') === o ? 'selected' : ''}>${o}</option>`).join('')}</select>`;
+  return `<div class="param-panel"><h3>记录今日清洗 · 参数（客户看不到）</h3>
+    <div class="grid2"><div><label class="f">设备</label>${sel('pm-device', ['皮秒', '调Q', '其他'], last.device)}</div>
+    <div><label class="f">波长</label>${sel('pm-wave', ['1064', '532', '755', '694', '其他'], last.wavelength)}</div></div>
+    <div class="grid2"><div><label class="f">能量 J/cm²</label><input type="number" step="0.1" id="pm-fluence" value="${esc(last.fluence || '')}" placeholder="如 2.5"></div>
+    <div><label class="f">光斑 mm</label><input type="number" step="0.5" id="pm-spot" value="${esc(last.spot || '')}" placeholder="如 4"></div></div>
+    <div class="grid2"><div><label class="f">遍数</label><input type="number" id="pm-passes" value="${esc(last.passes || '1')}"></div>
+    <div><label class="f">备注</label><input type="text" id="pm-remark" placeholder="皮肤反应等"></div></div>
+    <div style="height:12px"></div>
+    <button class="primary" style="width:100%" onclick="window.__saveSessionParams('${c.id}')">保存参数并记录今日清洗</button>
+    <p class="muted" style="margin:8px 0 0">已按上次参数预填，改完再保存。下次打开自动带出这组。</p></div>`;
+}
+window.__openCamera = async () => {
+  const modal = document.getElementById('camera-modal');
+  const video = document.getElementById('cam-video');
+  const ghost = document.getElementById('cam-ghost');
+  const baseline = S.photos.filter((x) => x.customerId === ME.id && x.dataUrl)
+    .sort((a, b) => a.sessionIndex - b.sessionIndex)[0];
+  if (baseline) { ghost.src = baseline.dataUrl; ghost.style.display = 'block'; }
+  else ghost.style.display = 'none';
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+    video.srcObject = camStream;
+    modal.style.display = 'flex';
+  } catch { toast('相机打不开，请允许相机权限，或用下面选照片上传'); }
+};
+window.__closeCamera = () => {
+  if (camStream) camStream.getTracks().forEach((t) => t.stop());
+  camStream = null;
+  document.getElementById('camera-modal').style.display = 'none';
+};
+window.__ghostOpacity = (v) => { document.getElementById('cam-ghost').style.opacity = v / 100; };
+window.__capturePhoto = async () => {
+  const video = document.getElementById('cam-video');
+  const slot = Number(document.getElementById('ph-slot').value);
+  const scale = Math.min(1, 1200 / Math.max(video.videoWidth, video.videoHeight));
+  const cv = document.createElement('canvas');
+  cv.width = Math.round(video.videoWidth * scale); cv.height = Math.round(video.videoHeight * scale);
+  cv.getContext('2d').drawImage(video, 0, 0, cv.width, cv.height);
+  window.__closeCamera();
+  toast('正在存档…');
+  try {
+    await store.addPhoto(ME.id, slot, cv.toDataURL('image/jpeg', 0.85));
+    S = await store.loadCustomer(TOKEN);
+    toast('已存档到' + (slot === 0 ? '清洗前' : `第${slot}次恢复后`)); renderCustomer();
+  } catch (e) { toast(e.message || '存档失败'); }
+};
+async function loadCompareImages() {
+  const photoOf = (i) => S.photos.find((x) => x.customerId === ME.id && x.sessionIndex === i);
+  const a = photoOf(COMPARE.a); const b = photoOf(COMPARE.b);
+  if (!a?.dataUrl || !b?.dataUrl) { toast('这两张还没有真实照片，上传后才能生成'); return null; }
+  const load = (src) => new Promise((res, rej) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => res(i); i.onerror = rej; i.src = src; });
+  return Promise.all([load(a.dataUrl), load(b.dataUrl)]);
+}
+function drawPrivacyBar(ctx, x, y, w, h) {
+  if (!PRIVACY_BAR) return;
+  ctx.fillStyle = 'rgba(20,18,16,0.92)';
+  const barY = y + (h * PRIVACY_Y) / 100 - 45;
+  ctx.beginPath(); ctx.roundRect(x + 24, barY, w - 48, 90, 18); ctx.fill();
+}
+window.__shareCompareVideo = async () => {
+  if (!window.MediaRecorder) return toast('这个浏览器不支持生成视频，请先用对比图');
+  toast('正在生成动态对比视频…');
+  try {
+    const imgs = await loadCompareImages();
+    if (!imgs) return;
+    const [ia, ib] = imgs;
+    const cv = document.createElement('canvas'); cv.width = 1080; cv.height = 1350;
+    const ctx = cv.getContext('2d');
+    const drawCover = (img, x, y, w, h) => {
+      const scale = Math.max(w / img.width, h / img.height);
+      const dw = img.width * scale; const dh = img.height * scale;
+      ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+      ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh); ctx.restore();
+    };
+    const frame = (t) => {
+      const grad = ctx.createLinearGradient(0, 0, 1080, 1350);
+      grad.addColorStop(0, '#ffe9df'); grad.addColorStop(1, '#e2f5ea');
+      ctx.fillStyle = grad; ctx.fillRect(0, 0, 1080, 1350);
+      ctx.fillStyle = '#3d3831'; ctx.font = 'bold 54px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('栩刺青 · 洗后陪伴', 540, 105);
+      ctx.font = '34px sans-serif'; ctx.fillStyle = '#93897c';
+      ctx.fillText('按次记录恢复变化', 540, 160);
+      drawCover(ia, 60, 210, 960, 880);
+      const sweep = 60 + 960 * t;
+      ctx.save(); ctx.beginPath(); ctx.rect(sweep, 210, 1020 - sweep, 880); ctx.clip();
+      drawCover(ib, 60, 210, 960, 880); ctx.restore();
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(sweep - 3, 210, 6, 880);
+      ctx.beginPath(); ctx.arc(sweep, 650, 34, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#b4552d'; ctx.font = 'bold 36px sans-serif'; ctx.fillText('‹ ›', sweep, 663);
+      drawPrivacyBar(ctx, 60, 210, 960, 880);
+      ctx.font = 'bold 38px sans-serif'; ctx.fillStyle = '#3d3831';
+      ctx.fillText(COMPARE.a === 0 ? '清洗前' : `第${COMPARE.a}次恢复后`, 292, 1160);
+      ctx.fillText(COMPARE.b === 0 ? '清洗前' : `第${COMPARE.b}次恢复后`, 787, 1160);
+      ctx.font = '30px sans-serif'; ctx.fillStyle = '#93897c';
+      ctx.fillText('南京 · 栩刺青洗纹身 ｜ 效果因人而异', 540, 1260);
+    };
+    const mime = ['video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m));
+    const rec = new MediaRecorder(cv.captureStream(30), mime ? { mimeType: mime } : undefined);
+    const chunks = [];
+    rec.ondataavailable = (e) => chunks.push(e.data);
+    const done = new Promise((res) => { rec.onstop = res; });
+    rec.start();
+    const start = performance.now();
+    await new Promise((res) => {
+      const tick = (now) => {
+        const el = (now - start) / 3200;
+        const t = el < 0.15 ? 0 : el > 0.85 ? 1 : (el - 0.15) / 0.7;
+        frame(t * t * (3 - 2 * t));
+        if (el < 1) requestAnimationFrame(tick); else res();
+      };
+      requestAnimationFrame(tick);
+    });
+    rec.stop(); await done;
+    const ext = (mime || '').includes('mp4') ? 'mp4' : 'webm';
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(chunks, { type: mime || 'video/webm' }));
+    a.download = `洗后陪伴动态对比.${ext}`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    toast('动态对比视频已生成');
+  } catch { toast('生成失败，请先用对比图，或换个浏览器再试'); }
+};
 
 /* ================= 入口页 ================= */
 function renderLanding() {
@@ -351,17 +505,39 @@ window.__toggleFuture()">${esc(future.label)} ${SHOW_FUTURE ? '▴' : '▾'}
       <span class="tag" style="right:12px">${esc(labelOf(COMPARE.b))}</span></div>
     <input type="range" min="0" max="100" value="55" oninput="document.getElementById('cmp-top').style.clipPath='inset(0 0 0 '+this.value+'%)'">
     <p class="muted">拖动滑杆看变化。示例图案为占位，正式照片由你上传。</p>
-    <button class="primary" style="width:100%" onclick="window.__shareCompare()">生成对比图保存</button>
+    <label class="check" style="border:0"><input type="checkbox" ${PRIVACY_BAR ? 'checked' : ''} onchange="window.__setPrivacy(this.checked,null)">
+      <span>导出时加隐私遮挡条</span></label>
+    <input type="range" min="10" max="90" value="${PRIVACY_Y}" oninput="window.__setPrivacy(null,Number(this.value))">
+    <div class="grid2"><button class="primary" onclick="window.__shareCompare()">生成对比图</button>
+    <button class="soft" onclick="window.__shareCompareVideo()">生成动态视频</button></div>
     <p class="muted" style="margin:8px 0 0">对比图带店名和次数标签，可自己留档或分享；发给店里宣传前，请确认「我的」里已开启案例授权。</p></div>`
   : '<div class="card"><p class="muted">存档满两次后，这里可以任选两次拖动对比。</p></div>'}
   <div class="card"><h2>添加照片</h2>
-    <p class="muted">同角度引导：同一面墙、同一距离、同一光线，纹身占满虚线框再拍，对比才准。</p>
+    <p class="muted">同角度引导：打开相机后，清洗前照片会半透明叠在画面上，把纹身对齐重影再拍，每次角度距离都一致，对比才准。</p>
+    <button class="soft" style="width:100%" onclick="window.__openCamera()">📷 打开同角度相机（幽灵叠加）</button>
+    <div style="height:10px"></div>
     <label class="f">这张照片属于</label>
     <select id="ph-slot">${slots.map((s) => `<option value="${s.sessionIndex}">${esc(s.label)}${s.status === 'archived' ? '（重新上传）' : ''}</option>`).join('')}</select>
     <div style="height:12px"></div>
     <label class="check" style="border:0"><input type="file" id="ph-file" accept="image/*" style="width:auto" onchange="window.__previewPhoto(this)"></label>
     <img id="ph-preview" alt="" style="display:none;width:100%;border-radius:16px;margin:6px 0 12px">
-    <button class="primary" id="ph-btn" style="width:100%" onclick="window.__uploadPhoto()">上传并存档</button></div>`);
+    <button class="primary" id="ph-btn" style="width:100%" onclick="window.__uploadPhoto()">上传并存档</button></div>
+  <div id="camera-modal" class="camera-modal" style="display:none">
+    <div class="camera-stage">
+      <video id="cam-video" autoplay playsinline muted></video>
+      <img id="cam-ghost" alt="" style="opacity:.45">
+      <div class="camera-frame"></div>
+    </div>
+    <div class="camera-bar">
+      <span>重影浓度</span>
+      <input type="range" min="10" max="80" value="45" oninput="window.__ghostOpacity(this.value)">
+    </div>
+    <p class="camera-tip">把纹身对齐半透明重影，同一面墙、同一光线再拍</p>
+    <div class="camera-actions">
+      <button class="ghost" onclick="window.__closeCamera()">取消</button>
+      <button class="primary" onclick="window.__capturePhoto()">拍照并存档</button>
+    </div>
+  </div>`);
 }
 window.__previewPhoto = (input) => {
   const f = input.files[0]; const img = document.getElementById('ph-preview');
@@ -531,8 +707,10 @@ function renderShop() {
             <button class="soft small" onclick="window.__copyWelcomeById('${c.id}')">复制微信欢迎语</button>
             <button class="ghost small" onclick="window.__copyLink('${esc(c.token || '')}')">复制客户链接</button>
             <button class="ghost small" onclick="window.__replyTo('${c.id}')">回复/回访</button>
-            <button class="ghost small" onclick="window.__addSession('${c.id}')">记录今日清洗</button>
-          </div></div>`;
+            <button class="ghost small" onclick="window.__toggleParams('${c.id}')">记录今日清洗+参数</button>
+          </div>
+          ${last?.note ? `<div class="muted" style="margin-top:6px">上次参数：${esc(paramsText(last.note))}</div>` : ''}
+          ${PARAM_FOR === c.id ? paramPanel(c) : ''}</div>`;
       }).join('') || '<p class="muted">没有符合条件的客户</p>'}</div></div>
       ${REPLY_TO ? replyBox() : ''}`;
   } else {

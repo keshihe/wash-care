@@ -1,8 +1,8 @@
 // 数据层抽象：demo 本地模式 + supabase 云端模式，UI 只调这里的方法。
 // 安全原则：前端只有 anon key；客户凭专属 token 经数据库 RPC 访问自己的档案；
 // 店家登录后由 RLS 保证只能看自己店的客户。service_role key 永不进前端。
-import { CONFIG } from './config.js?v=20261223-1';
-import { fmtDate, addDays, generateToken } from './logic.js?v=20261223-1';
+import { CONFIG } from './config.js?v=20261223-2';
+import { fmtDate, addDays, generateToken } from './logic.js?v=20261223-2';
 
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 const nowISO = () => new Date().toISOString();
@@ -83,10 +83,10 @@ class DemoStore {
     this.save(s);
     return customer;
   }
-  async addSession(customerId, date) {
+  async addSession(customerId, date, note = '') {
     const s = this.load();
     const idx = s.sessions.filter((x) => x.customerId === customerId).length + 1;
-    s.sessions.push({ id: uid(), customerId, index: idx, date, note: '' });
+    s.sessions.push({ id: uid(), customerId, index: idx, date, note });
     this.save(s);
   }
   async setCheckin(customerId, taskIndex, done) {
@@ -202,10 +202,10 @@ class SupabaseStore {
     if (fields.firstSessionDate) await sb.from('sessions').insert({ customer_id: data.id, session_index: 1, session_date: fields.firstSessionDate });
     return { ...mapCustomer(data), token };
   }
-  async addSession(customerId, date) {
+  async addSession(customerId, date, note = '') {
     const sb = await this.sb();
     const { count } = await sb.from('sessions').select('*', { count: 'exact', head: true }).eq('customer_id', customerId);
-    const { error } = await sb.from('sessions').insert({ customer_id: customerId, session_index: (count || 0) + 1, session_date: date });
+    const { error } = await sb.from('sessions').insert({ customer_id: customerId, session_index: (count || 0) + 1, session_date: date, note });
     if (error) throw error;
   }
   async setCheckin(customerId, taskIndex, done) {

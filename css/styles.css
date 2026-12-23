@@ -90,3 +90,27 @@ summary{font-weight:700;cursor:pointer;font-size:14px}
 .err{background:#ffe3e0;border-color:#ffc4bd;color:#8c2f24}
 .install-card{background:linear-gradient(135deg,#fff3d6,#e6f3fd);border:0}
 </style>
+
+/* v2: 首页进度环 / 快捷入口 / 店家数据条 */
+.hero-flex{display:flex;gap:16px;align-items:center}
+.ring-wrap{position:relative;width:120px;height:120px;flex:none}
+.ring{width:120px;height:120px;transform:rotate(-90deg)}
+.ring circle{fill:none;stroke-width:11;stroke-linecap:round}
+.ring-bg{stroke:#ffffffb8}
+.ring-fg{stroke:#f08a5d;transition:stroke-dashoffset .6s ease}
+.ring-center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.quick-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:12px 0}
+.quick-btn{background:#fff;border:1px solid var(--line);color:var(--ink);border-radius:18px;padding:14px 4px;box-shadow:var(--shadow);font-size:13px}
+.quick-btn span{display:block;font-size:22px;margin-bottom:5px}
+.quick-btn:active{transform:scale(.96)}
+.stats-strip{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:8px 0}
+.stat{background:#fff;border:1px solid var(--line);border-radius:16px;padding:12px 4px;text-align:center;box-shadow:var(--shadow)}
+.stat b{display:block;font-size:22px}
+.stat span{color:var(--muted);font-size:12px}
+.stat.alert{background:#ffe3e0;border-color:#ffc4bd}
+.stat.warn{background:var(--sun-soft);border-color:#ffe1a1}
+input[type=search]{width:100%;padding:12px;border:1px solid var(--line);border-radius:13px;background:#fff;font-size:15px;color:var(--ink)}
+main>*{animation:fadeUp .35s ease both}
+@keyframes fadeUp{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+button{transition:transform .12s ease,opacity .12s ease}
+button:active{transform:scale(.98)}

@@ -150,3 +150,25 @@ export function generateToken(rand = () => Math.random()) {
   for (let i = 0; i < 22; i++) s += alphabet[Math.floor(rand() * alphabet.length)];
   return s;
 }
+
+/** 连续打卡天数：今天打了从今天往前数，没打从昨天往前数（不因今天还没打就清零）。 */
+export function checkinStreak(checkins, customerId, today = new Date()) {
+  const days = new Set(checkins.filter((x) => x.customerId === customerId && x.done).map((x) => x.date));
+  let cursor = toDateOnly(today);
+  if (!days.has(fmtDate(cursor))) cursor = addDays(cursor, -1);
+  let streak = 0;
+  while (days.has(fmtDate(cursor))) { streak++; cursor = addDays(cursor, -1); }
+  return streak;
+}
+
+/** 店家端顶部数据条：客户数 / 待办数 / 待确认预约 / 未回复提问。 */
+export function shopStats(state, today = new Date()) {
+  const todos = generateTodos(state, today);
+  return {
+    customers: state.customers.length,
+    todos: todos.length,
+    pendingBookings: state.bookings.filter((b) => b.status === 'pending' && b.date >= fmtDate(today)).length,
+    unreplied: todos.filter((t) => t.type === 'unreplied').length,
+    windowDue: todos.filter((t) => t.type === 'window_no_booking').length,
+  };
+}

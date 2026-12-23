@@ -1,9 +1,9 @@
-import { CONFIG } from './config.js?v=20261219-1';
-import { store, isDemo } from './store.js?v=20261219-1';
+import { CONFIG } from './config.js?v=20261223-1';
+import { store, isDemo } from './store.js?v=20261223-1';
 import {
   daysSince, recoveryStage, reviewWindow, packageRemaining,
-  photoSlots, comparableSlots, generateTodos, fmtDate, addDays,
-} from './logic.js?v=20261219-1';
+  photoSlots, comparableSlots, generateTodos, fmtDate, addDays, checkinStreak, shopStats,
+} from './logic.js?v=20261223-1';
 
 const $app = document.getElementById('app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -17,6 +17,9 @@ let COMPARE = { a: 0, b: 1 };
 let REPLY_TO = null;   // 店家回复目标 customerId
 let LAST_LINK = null;  // 刚建档生成的链接
 let SHOW_FUTURE = false;
+let CUSTOMER_QUERY = '';
+let CUSTOMER_FILTER = 'all';
+let LAST_CUSTOMER = null;
 
 /* ================= 添加到桌面（PWA） ================= */
 const CUSTOMER_TOKEN_KEY = 'washcare_customer_token';
@@ -107,6 +110,85 @@ async function compressImage(file, maxSize = 1200, quality = 0.82) {
   return canvas.toDataURL('image/jpeg', quality);
 }
 
+
+/* ================= v2 工具：欢迎语 / 日历 / 对比图 / 导出 ================= */
+const customerLink = (token) => `${location.origin}${location.pathname}?c=${token}`;
+function welcomeText(name, token) {
+  return `${name}你好，我是栩刺青。这是你的洗后陪伴专属页面，护理提醒、恢复照片对比、预约下一次都在里面，不用下载：\n${customerLink(token)}\n打开后可以添加到手机桌面，以后点图标直接进。恢复中拿不准的，在页面里问师傅就行。`;
+}
+window.__copyWelcomeById = (id) => {
+  const c = S.customers.find((x) => x.id === id);
+  if (c) window.__copyText(welcomeText(c.name, c.token));
+};
+window.__copyLastWelcome = () => { if (LAST_CUSTOMER) window.__copyText(welcomeText(LAST_CUSTOMER.name, LAST_CUSTOMER.token)); };
+window.__downloadICS = (date, time, title) => {
+  const dt = `${date.replaceAll('-', '')}T${time.replace(':', '')}00`;
+  const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//xuciqing//wash-care//CN', 'BEGIN:VEVENT',
+    `UID:${Date.now()}@wash-care`, `DTSTART:${dt}`, `SUMMARY:${title}`,
+    `DESCRIPTION:栩刺青 · 洗后陪伴 ${location.origin}${location.pathname}`, 'BEGIN:VALARM', 'TRIGGER:-P1D', 'ACTION:DISPLAY', 'DESCRIPTION:明天记得', 'END:VALARM',
+    'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' }));
+  a.download = '栩刺青提醒.ics'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+  toast('已生成日历提醒，打开文件添加到手机日历');
+};
+window.__shareCompare = async () => {
+  const photoOf = (i) => S.photos.find((x) => x.customerId === ME.id && x.sessionIndex === i);
+  const a = photoOf(COMPARE.a); const b = photoOf(COMPARE.b);
+  if (!a?.dataUrl || !b?.dataUrl) return toast('这两张还没有真实照片，上传后才能生成对比图');
+  toast('正在生成对比图…');
+  try {
+    const load = (src) => new Promise((res, rej) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => res(i); i.onerror = rej; i.src = src; });
+    const [ia, ib] = await Promise.all([load(a.dataUrl), load(b.dataUrl)]);
+    const cv = document.createElement('canvas'); cv.width = 1080; cv.height = 1350;
+    const ctx = cv.getContext('2d');
+    const grad = ctx.createLinearGradient(0, 0, 1080, 1350);
+    grad.addColorStop(0, '#ffe9df'); grad.addColorStop(1, '#e2f5ea');
+    ctx.fillStyle = grad; ctx.fillRect(0, 0, 1080, 1350);
+    ctx.fillStyle = '#3d3831'; ctx.font = 'bold 54px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('栩刺青 · 洗后陪伴', 540, 105);
+    ctx.font = '34px sans-serif'; ctx.fillStyle = '#93897c';
+    ctx.fillText('按次记录恢复变化', 540, 160);
+    const drawCover = (img, x, y, w, h) => {
+      const scale = Math.max(w / img.width, h / img.height);
+      const dw = img.width * scale; const dh = img.height * scale;
+      ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+      ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh); ctx.restore();
+    };
+    drawCover(ia, 60, 210, 465, 880); drawCover(ib, 555, 210, 465, 880);
+    ctx.font = 'bold 38px sans-serif'; ctx.fillStyle = '#3d3831';
+    ctx.fillText(COMPARE.a === 0 ? '清洗前' : `第${COMPARE.a}次恢复后`, 292, 1160);
+    ctx.fillText(COMPARE.b === 0 ? '清洗前' : `第${COMPARE.b}次恢复后`, 787, 1160);
+    ctx.font = '30px sans-serif'; ctx.fillStyle = '#93897c';
+    ctx.fillText('南京 · 栩刺青洗纹身 ｜ 效果因人而异', 540, 1260);
+    const link = document.createElement('a');
+    link.download = '洗后陪伴对比图.png'; link.href = cv.toDataURL('image/png'); link.click();
+    toast('对比图已生成');
+  } catch { toast('生成失败，换个浏览器再试'); }
+};
+window.__exportCSV = () => {
+  const escCsv = (v) => `"${String(v ?? '').replaceAll('"', '""')}"`;
+  const rows = [['称呼', '手机/微信', '部位', '纹身描述', '难度', '预计次数', '已洗次数', '套餐剩余', '尾款', '来源', '客户链接']];
+  for (const c of S.customers) {
+    const done = S.sessions.filter((x) => x.customerId === c.id).length;
+    rows.push([c.name, c.phone || '', c.tattooPart || '', c.tattooDesc || '', c.difficulty || '',
+      `${c.estSessionsMin}-${c.estSessionsMax}`, done, packageRemaining(c, S.sessions), c.balanceDue || 0, c.source || '', customerLink(c.token || '')]);
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map((r) => r.map(escCsv).join(',')).join('\n')], { type: 'text/csv' }));
+  a.download = `洗后陪伴客户-${fmtDate(new Date())}.csv`; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+  toast('客户名单已导出');
+};
+const REPLY_TEMPLATES = [
+  '恢复看着正常，继续按页面清单护理，有变化再拍照发我。',
+  '麻烦在光线好的地方同角度拍一张清晰照片发我，我看完回复你。',
+  '已经到复诊窗口了，你在页面里选个时间预约，我确认后通知你。',
+  '先不要自己处理，拍张清晰照片发我，并告诉我从什么时候开始的。',
+];
+window.__fillReply = (i) => { document.getElementById('reply-text').value = REPLY_TEMPLATES[i]; };
+
 /* ================= 入口页 ================= */
 function renderLanding() {
   $app.innerHTML = `${header('洗后陪伴 · 试点版')}
@@ -146,24 +228,40 @@ function pageHome() {
   const hour = new Date().getHours();
   const greet = hour < 11 ? '早上好' : hour < 14 ? '中午好' : hour < 18 ? '下午好' : '晚上好';
   const pct = win ? Math.min(100, Math.round((day / win.minDays) * 100)) : 0;
+  const streak = checkinStreak(S.checkins, ME.id);
+  const doneCount = stage.tips.filter((_, i) => S.checkins.some((x) => x.customerId === ME.id && x.date === todayStr && x.taskIndex === i && x.done)).length;
+  const archived = S.photos.filter((x) => x.customerId === ME.id && x.dataUrl).length;
+  const C = 2 * Math.PI * 52;
   customerShell(`
-  <p style="font-size:17px;font-weight:800;margin:8px 2px">${greet}，${esc(ME.name.replace('示例客户·', ''))} 🌤️</p>
-  <div class="card hero"><div class="row"><div><div class="muted">第${last ? last.index : 0}次清洗后</div><div class="big">第 ${day} 天</div></div>
-    <div style="text-align:right"><span class="chip">${esc(stage.stage)}</span></div></div>
-    <div class="bar"><i style="width:${pct}%"></i></div>
-    <div class="row muted"><span>清洗日 ${last ? esc(last.date) : '-'}</span>
-    <span>${win ? (win.status === 'before' ? `预计复诊窗口：还剩约 ${win.daysToStart}–${win.daysToEnd} 天` : win.status === 'in' ? '已到复诊窗口，可以预约了' : '已过复诊窗口，请尽快联系店里') : ''}</span></div>
-    <p class="muted" style="margin:8px 0 0">窗口为区间估计，最终由师傅看恢复情况确认。</p></div>
+  <div class="row" style="margin:8px 2px"><p style="font-size:17px;font-weight:800;margin:0">${greet}，${esc(ME.name.replace('示例客户·', ''))} 🌤️</p>
+    ${streak > 0 ? `<span class="chip sun">🔥 连续打卡 ${streak} 天</span>` : ''}</div>
+  <div class="card hero"><div class="hero-flex">
+    <div class="ring-wrap"><svg viewBox="0 0 120 120" class="ring">
+      <circle cx="60" cy="60" r="52" class="ring-bg"></circle>
+      <circle cx="60" cy="60" r="52" class="ring-fg" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - pct / 100)}"></circle></svg>
+      <div class="ring-center"><div class="big" style="font-size:30px">第${day}天</div><div class="muted">第${last ? last.index : 0}次清洗后</div></div></div>
+    <div style="flex:1;min-width:0"><span class="chip">${esc(stage.stage)}</span>
+      <p style="margin:10px 0 4px;font-weight:700">${win ? (win.status === 'before' ? `距复诊窗口还有约 ${win.daysToStart} 天` : win.status === 'in' ? '已到复诊窗口，可以预约了' : '已过复诊窗口，请尽快联系店里') : '还没开始清洗'}</p>
+      <p class="muted" style="margin:0">${win ? `预计窗口 ${win.start} 至 ${win.end}<br>` : ''}清洗日 ${last ? esc(last.date) : '-'}<br>窗口为区间估计，最终由师傅看恢复情况确认。</p></div>
+  </div></div>
+  <div class="quick-grid">
+    <button class="quick-btn" onclick="window.__tab('photos')"><span>📷</span>传恢复照</button>
+    <button class="quick-btn" onclick="window.__tab('photos')"><span>🔍</span>看对比</button>
+    <button class="quick-btn" onclick="window.__tab('course')"><span>🗓️</span>约复诊</button>
+    <button class="quick-btn" onclick="window.__tab('messages')"><span>💬</span>问师傅</button>
+  </div>
   ${installCardHTML()}
-  <div class="card"><h2>今天要做</h2><p class="muted">护理文案为模板占位，正式上线前由师傅逐条审核。</p>
+  <div class="card"><div class="row"><h2 style="margin:0">今天要做</h2><span class="chip ${doneCount === stage.tips.length && stage.tips.length ? '' : 'sun'}">${doneCount}/${stage.tips.length}</span></div>
+    <p class="muted">护理文案为模板占位，正式上线前由师傅逐条审核。</p>
     ${stage.tips.map((tip, i) => {
       const done = S.checkins.some((x) => x.customerId === ME.id && x.date === todayStr && x.taskIndex === i && x.done);
       return `<label class="check"><input type="checkbox" ${done ? 'checked' : ''} onchange="window.__checkin(${i},this.checked)">
         <span class="${done ? 'done' : ''}">${esc(tip)}</span></label>`;
-    }).join('')}</div>
+    }).join('')}
+    ${stage.tips.length && doneCount === stage.tips.length ? '<p style="margin:10px 0 0;font-weight:700">🎉 今天护理已完成，明天继续。</p>' : ''}</div>
   <div class="grid2">
     <div class="card"><div class="muted">已清洗</div><div class="num">${mySessions().length} 次</div><div class="muted">预计共 ${ME.estSessionsMin}–${ME.estSessionsMax} 次（区间）</div></div>
-    <div class="card"><div class="muted">套餐剩余</div><div class="num">${packageRemaining(ME, S.sessions)} 次</div><div class="muted">${ME.balanceDue > 0 ? '尾款 ¥' + ME.balanceDue : '尾款已结清'}</div></div>
+    <div class="card"><div class="muted">套餐剩余</div><div class="num">${packageRemaining(ME, S.sessions)} 次</div><div class="muted">${ME.balanceDue > 0 ? '尾款 ¥' + ME.balanceDue : '尾款已结清'} · 已存档照片 ${archived} 张</div></div>
   </div>
   <div class="card"><h3>有异常先联系店里</h3><p class="muted">出现明显不适或拿不准时，不要自己处理，先拍照发给师傅确认。</p>
     <div class="grid2"><button class="primary" onclick="window.__tab('messages')">拍照问师傅</button>
@@ -193,11 +291,13 @@ function pageCourse() {
   <div class="card"><h2>预约下一次</h2>
     ${futureBooking ? `<p>已预约：<b>${esc(futureBooking.date)} ${esc(futureBooking.time)}</b>
       <span class="chip ${futureBooking.status === 'confirmed' ? '' : 'sun'}">${futureBooking.status === 'confirmed' ? '店里已确认' : '待店里确认'}</span></p>
-      <button class="ghost small" onclick="window.__cancelBooking('${futureBooking.id}')">取消预约</button>`
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="soft small" onclick="window.__downloadICS('${futureBooking.date}','${futureBooking.time}','栩刺青复诊预约')">添加到手机日历</button>
+      <button class="ghost small" onclick="window.__cancelBooking('${futureBooking.id}')">取消预约</button></div>`
     : `<p class="muted">在复诊窗口内选个时间提交，店里确认后会显示在这里。窗口外提交也可以，师傅会跟你核对。</p>
       <label class="f">日期</label><input type="date" id="bk-date" value="${win ? win.start : fmtDate(today)}" min="${fmtDate(today)}">
       <label class="f">时间</label><select id="bk-time">${['10:00','11:00','13:00','14:00','15:00','16:00','17:00','18:00','19:00'].map((t) => `<option>${t}</option>`).join('')}</select>
       <div style="height:12px"></div><button class="primary" style="width:100%" onclick="window.__book()">提交预约</button>`}
+    ${win && !futureBooking ? `<div style="height:10px"></div><button class="ghost" style="width:100%" onclick="window.__downloadICS('${win.start}','10:00','栩刺青复诊窗口开始，记得预约')">把复诊窗口加入手机日历</button>` : ''}
     <p class="muted" style="margin-top:12px">📍 ${esc(S.shop.address)}<br>🚇 ${esc(S.shop.route)}</p></div>
   <div class="card"><h2>接下来30天</h2><div class="cal">
     ${calDays.map((d) => { const ds = fmtDate(d); const inWin = win && ds >= win.start && ds <= win.end;
@@ -233,7 +333,12 @@ function pagePhotos() {
       ${slots.map((s) => `<div class="slot ${s.status === 'pending' ? 'pending' : ''}">
         <div class="thumb">${s.status === 'archived' ? thumbHTML(s.sessionIndex, photoOf(s.sessionIndex)) : (s.sessionIndex === 0 ? '待传基线照' : `恢复中<br>第${s.recoveringDay ?? 0}天`)}</div>
         <div class="cap">${esc(s.label)}<small>${s.status === 'archived' ? '已存档 ✓' : '待拍摄'}</small></div></div>`).join('')}
-      ${future ? `<button class="slot future" onclick="window.__toggleFuture()">${esc(future.label)} ${SHOW_FUTURE ? '▴' : '▾'}
+      ${future ? `<button class="slot future" onclick="window.__previewPhoto = (input) => {
+  const f = input.files[0]; const img = document.getElementById('ph-preview');
+  if (!f || !img) return;
+  img.src = URL.createObjectURL(f); img.style.display = 'block';
+};
+window.__toggleFuture()">${esc(future.label)} ${SHOW_FUTURE ? '▴' : '▾'}
         ${SHOW_FUTURE ? `<div class="muted" style="margin-top:8px">${Array.from({ length: future.to - future.from + 1 }, (_, i) => `第${future.from + i}次`).join(' · ')} · 清洗干净（预计区间，实际次数以恢复情况为准）</div>` : ''}</button>` : ''}
     </div></div>
   ${comp.length >= 2 ? `<div class="card"><h2>任选两次对比</h2>
@@ -245,27 +350,37 @@ function pagePhotos() {
       <span class="tag" style="left:12px">${esc(labelOf(COMPARE.a))}</span>
       <span class="tag" style="right:12px">${esc(labelOf(COMPARE.b))}</span></div>
     <input type="range" min="0" max="100" value="55" oninput="document.getElementById('cmp-top').style.clipPath='inset(0 0 0 '+this.value+'%)'">
-    <p class="muted">拖动滑杆看变化。示例图案为占位，正式照片由你上传。</p></div>`
+    <p class="muted">拖动滑杆看变化。示例图案为占位，正式照片由你上传。</p>
+    <button class="primary" style="width:100%" onclick="window.__shareCompare()">生成对比图保存</button>
+    <p class="muted" style="margin:8px 0 0">对比图带店名和次数标签，可自己留档或分享；发给店里宣传前，请确认「我的」里已开启案例授权。</p></div>`
   : '<div class="card"><p class="muted">存档满两次后，这里可以任选两次拖动对比。</p></div>'}
   <div class="card"><h2>添加照片</h2>
     <p class="muted">同角度引导：同一面墙、同一距离、同一光线，纹身占满虚线框再拍，对比才准。</p>
     <label class="f">这张照片属于</label>
     <select id="ph-slot">${slots.map((s) => `<option value="${s.sessionIndex}">${esc(s.label)}${s.status === 'archived' ? '（重新上传）' : ''}</option>`).join('')}</select>
     <div style="height:12px"></div>
-    <label class="check" style="border:0"><input type="file" id="ph-file" accept="image/*" style="width:auto"></label>
-    <button class="primary" style="width:100%" onclick="window.__uploadPhoto()">上传并存档</button></div>`);
+    <label class="check" style="border:0"><input type="file" id="ph-file" accept="image/*" style="width:auto" onchange="window.__previewPhoto(this)"></label>
+    <img id="ph-preview" alt="" style="display:none;width:100%;border-radius:16px;margin:6px 0 12px">
+    <button class="primary" id="ph-btn" style="width:100%" onclick="window.__uploadPhoto()">上传并存档</button></div>`);
 }
+window.__previewPhoto = (input) => {
+  const f = input.files[0]; const img = document.getElementById('ph-preview');
+  if (!f || !img) return;
+  img.src = URL.createObjectURL(f); img.style.display = 'block';
+};
 window.__toggleFuture = () => { SHOW_FUTURE = !SHOW_FUTURE; renderCustomer(); };
 window.__cmp = (which, v) => { COMPARE[which] = Number(v); renderCustomer(); };
 window.__uploadPhoto = async () => {
   const file = document.getElementById('ph-file').files[0];
   if (!file) return toast('先选一张照片');
   const slot = Number(document.getElementById('ph-slot').value);
+  const btn = document.getElementById('ph-btn');
+  if (btn) { btn.disabled = true; btn.textContent = '正在上传…'; }
   try {
     const dataUrl = await compressImage(file);
     await store.addPhoto(ME.id, slot, dataUrl);
     S = await store.loadCustomer(TOKEN); toast('已存档到' + (slot === 0 ? '清洗前' : `第${slot}次恢复后`)); renderCustomer();
-  } catch (e) { toast(e.message || '上传失败'); }
+  } catch (e) { toast(e.message || '上传失败'); if (btn) { btn.disabled = false; btn.textContent = '上传并存档'; } }
 };
 
 function pageMessages() {
@@ -275,20 +390,24 @@ function pageMessages() {
     <div class="clearfix">${msgs.map((m) => `<div class="msg ${m.from}">
       <div class="who">${m.from === 'shop' ? '师傅' : '我'} · ${esc(m.createdAt.slice(5, 16).replace('T', ' '))}</div>
       ${esc(m.text)}${m.imageDataUrl ? `<img src="${m.imageDataUrl}" alt="">` : ''}</div>`).join('') || '<p class="muted">还没有消息</p>'}</div>
-    <div style="margin-top:10px">${['有点痒正常吗？', '结痂了要注意什么？', '下次大概什么时候洗？'].map((q) =>
+    <div style="margin-top:10px">${['有点痒正常吗？', '结痂了要注意什么？', '下次大概什么时候洗？', '什么时候能拍恢复照？', '我想改预约时间'].map((q) =>
       `<button class="ghost small" style="margin:0 6px 8px 0" onclick="document.getElementById('msg-text').value='${q}'">${q}</button>`).join('')}</div>
     <textarea id="msg-text" rows="2" placeholder="写下你的问题…"></textarea>
     ${isDemo ? '<label class="f">附照片（可选）</label><input type="file" id="msg-file" accept="image/*">' : '<p class="muted">云端试点版消息暂不支持附图，异常照片请先发微信，正式版补齐。</p>'}
-    <div style="height:12px"></div><button class="primary" style="width:100%" onclick="window.__sendMsg()">发送</button></div>`);
+    <div style="height:12px"></div><button class="primary" id="msg-btn" style="width:100%" onclick="window.__sendMsg()">发送</button></div>`);
 }
 window.__sendMsg = async () => {
   const text = document.getElementById('msg-text').value.trim();
   const fileEl = document.getElementById('msg-file');
   const file = fileEl && fileEl.files[0];
   if (!text && !file) return toast('先写点什么');
-  const img = file ? await compressImage(file, 1000) : null;
-  await store.addMessage(ME.id, 'customer', text || '（发了一张照片）', img);
-  S = await store.loadCustomer(TOKEN); toast('已发送，师傅看到会回复'); renderCustomer();
+  const btn = document.getElementById('msg-btn');
+  if (btn) { btn.disabled = true; btn.textContent = '发送中…'; }
+  try {
+    const img = file ? await compressImage(file, 1000) : null;
+    await store.addMessage(ME.id, 'customer', text || '（发了一张照片）', img);
+    S = await store.loadCustomer(TOKEN); toast('已发送，师傅看到会回复'); renderCustomer();
+  } catch (e) { toast('发送失败：' + (e.message || e)); if (btn) { btn.disabled = false; btn.textContent = '发送'; } }
 };
 
 const KNOWLEDGE = [
@@ -355,6 +474,12 @@ window.__emailLogin = async () => {
 };
 window.__shopTab = (id) => { SHOP_TAB = id; renderShop(); window.scrollTo(0, 0); };
 window.__todoFilter = (f) => { TODO_FILTER = f; renderShop(); };
+window.__customerFilter = (f) => { CUSTOMER_FILTER = f; renderShop(); };
+window.__customerQuery = (v) => {
+  CUSTOMER_QUERY = v; renderShop();
+  const el = document.getElementById('cust-search');
+  if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+};
 
 function renderShop() {
   const todos = generateTodos(S);
@@ -372,18 +497,43 @@ function renderShop() {
         || '<p class="muted">这类待办已清完 🎉</p>'}</div>
       ${REPLY_TO ? replyBox() : ''}`;
   } else if (SHOP_TAB === 'customers') {
-    body = `<div class="card"><h2>客户列表</h2><div class="list">
-      ${S.customers.map((c) => {
-        const ss = S.sessions.filter((s) => s.customerId === c.id);
+    const q = CUSTOMER_QUERY.trim().toLowerCase();
+    const todayStr = fmtDate(new Date());
+    const matchFilter = (c) => {
+      if (q && !`${c.name} ${c.phone || ''} ${c.tattooDesc || ''} ${c.tattooPart || ''}`.toLowerCase().includes(q)) return false;
+      if (CUSTOMER_FILTER === 'balance') return c.balanceDue > 0;
+      if (CUSTOMER_FILTER === 'package') return c.packageTotal > 0 && packageRemaining(c, S.sessions) <= 1;
+      if (CUSTOMER_FILTER === 'window') {
+        const ss = S.sessions.filter((x) => x.customerId === c.id);
         const last = ss.slice().sort((a, b) => b.index - a.index)[0];
+        if (!last) return false;
+        const win = reviewWindow(last.date, { minDays: c.reviewMinDays ?? 60, maxDays: c.reviewMaxDays ?? 90 });
+        const booked = S.bookings.some((x) => x.customerId === c.id && x.date >= todayStr && x.status !== 'cancelled');
+        return win.status !== 'before' && !booked;
+      }
+      return true;
+    };
+    const shownCustomers = S.customers.filter(matchFilter);
+    body = `<div class="card"><div class="row"><h2 style="margin:0">客户列表（${shownCustomers.length}/${S.customers.length}）</h2>
+      <button class="ghost small" onclick="window.__exportCSV()">导出名单</button></div>
+      <div style="height:10px"></div>
+      <input type="search" id="cust-search" placeholder="搜称呼 / 手机 / 纹身描述" value="${esc(CUSTOMER_QUERY)}" oninput="window.__customerQuery(this.value)">
+      <div style="margin-top:10px">${[['all', '全部'], ['window', '到窗口未约'], ['package', '套餐快用完'], ['balance', '有尾款']].map(([k, label]) =>
+        `<button class="${CUSTOMER_FILTER === k ? 'soft' : 'ghost'} small" style="margin:0 6px 8px 0" onclick="window.__customerFilter('${k}')">${label}</button>`).join('')}</div>
+      <div class="list">
+      ${shownCustomers.map((c) => {
+        const ss = S.sessions.filter((x) => x.customerId === c.id);
+        const last = ss.slice().sort((a, b) => b.index - a.index)[0];
+        const win = last ? reviewWindow(last.date, { minDays: c.reviewMinDays ?? 60, maxDays: c.reviewMaxDays ?? 90 }) : null;
         return `<div class="item"><div class="row"><b>${esc(c.name)}</b><span class="chip sky">${esc(c.tattooDesc || '')}</span></div>
-          <div class="muted">已洗 ${ss.length} 次 · 套餐剩 ${packageRemaining(c, S.sessions)} 次${last ? ` · 上次 ${esc(last.date)}（第${daysSince(last.date)}天）` : ' · 未开始'}${c.balanceDue > 0 ? ` · 尾款 ¥${c.balanceDue}` : ''}</div>
+          <div class="muted">已洗 ${ss.length} 次 · 套餐剩 ${packageRemaining(c, S.sessions)} 次${last ? ` · 上次 ${esc(last.date)}（第${daysSince(last.date)}天）` : ' · 未开始'}${win ? ` · 窗口 ${win.start} 起` : ''}${c.balanceDue > 0 ? ` · 尾款 ¥${c.balanceDue}` : ''}</div>
           <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+            <button class="soft small" onclick="window.__copyWelcomeById('${c.id}')">复制微信欢迎语</button>
             <button class="ghost small" onclick="window.__copyLink('${esc(c.token || '')}')">复制客户链接</button>
             <button class="ghost small" onclick="window.__replyTo('${c.id}')">回复/回访</button>
             <button class="ghost small" onclick="window.__addSession('${c.id}')">记录今日清洗</button>
           </div></div>`;
-      }).join('')}</div></div>
+      }).join('') || '<p class="muted">没有符合条件的客户</p>'}</div></div>
       ${REPLY_TO ? replyBox() : ''}`;
   } else {
     body = `<div class="card"><h2>新建客户档案</h2>
@@ -400,11 +550,19 @@ function renderShop() {
       <div style="height:14px"></div><button class="primary" style="width:100%" onclick="window.__createCustomer()">建档并生成客户链接</button>
       ${LAST_LINK ? `<div style="margin-top:16px"><h3>客户专属链接（发微信给客户）</h3>
         <div class="linkbox">${esc(LAST_LINK)}</div>
-        <div style="height:10px"></div><button class="soft" style="width:100%" onclick="window.__copyText('${esc(LAST_LINK)}')">复制链接</button>
+        <div style="height:10px"></div><button class="primary" style="width:100%" onclick="window.__copyLastWelcome()">复制微信欢迎语（带链接）</button>
+        <div style="height:8px"></div><button class="soft" style="width:100%" onclick="window.__copyText('${esc(LAST_LINK)}')">只复制链接</button>
         <div class="qrbox" style="margin-top:12px"><div id="qr"></div><div class="muted">二维码（当面扫这个码打开）</div></div></div>` : ''}
       </div>`;
   }
+  const stats = shopStats(S);
   $app.innerHTML = `${header('店家端 · 待办/客户/建档')}
+    <div class="stats-strip">
+      <div class="stat"><b>${stats.customers}</b><span>客户</span></div>
+      <div class="stat ${stats.unreplied ? 'alert' : ''}"><b>${stats.unreplied}</b><span>未回复</span></div>
+      <div class="stat ${stats.pendingBookings ? 'warn' : ''}"><b>${stats.pendingBookings}</b><span>待确认预约</span></div>
+      <div class="stat ${stats.windowDue ? 'warn' : ''}"><b>${stats.windowDue}</b><span>到窗口未约</span></div>
+    </div>
     <div style="display:flex;gap:8px;margin:8px 0">${tabs.map(([id, label]) =>
       `<button class="${SHOP_TAB === id ? 'primary' : 'ghost'}" style="flex:1" onclick="window.__shopTab('${id}')">${label}</button>`).join('')}</div>
     ${body}
@@ -421,7 +579,9 @@ function replyBox() {
       <span><button class="soft small" onclick="window.__booking('${b.id}','confirmed')">确认</button>
       <button class="ghost small" onclick="window.__booking('${b.id}','cancelled')">取消</button></span></div>`).join('')}
     <div class="clearfix">${msgs.slice(-6).map((m) => `<div class="msg ${m.from}"><div class="who">${m.from === 'shop' ? '师傅' : esc(c.name)}</div>${esc(m.text)}${m.imageDataUrl ? `<img src="${m.imageDataUrl}" alt="">` : ''}</div>`).join('')}</div>
-    <textarea id="reply-text" rows="2" placeholder="回复客户（留档为回访记录）…"></textarea>
+    <div style="margin:6px 0">${REPLY_TEMPLATES.map((t, i) =>
+      `<button class="ghost small" style="margin:0 6px 8px 0;text-align:left" onclick="window.__fillReply(${i})">${esc(t.slice(0, 16))}…</button>`).join('')}</div>
+    <textarea id="reply-text" rows="2" placeholder="点上面模板填入，可改完再发（留档为回访记录）…"></textarea>
     <div style="height:10px"></div><button class="primary" style="width:100%" onclick="window.__sendReply()">发送回复</button></div>`;
 }
 window.__replyTo = (id) => { REPLY_TO = id; if (SHOP_TAB === 'create') SHOP_TAB = 'todos'; renderShop(); window.scrollTo(0, document.body.scrollHeight); };
@@ -454,6 +614,7 @@ window.__createCustomer = async () => {
     firstSessionDate: document.getElementById('nc-first').value || null,
   });
   LAST_LINK = `${location.origin}${location.pathname}?c=${customer.token}`;
+  LAST_CUSTOMER = customer;
   S = await store.loadShop(); toast('建档成功'); renderShop();
   } catch (e) { toast('建档失败：' + (e.message || e) + '（试试退出店家端重新登录）'); }
 };
@@ -501,6 +662,7 @@ async function drawQR(text) {
 
 /* ================= 初始化 ================= */
 (async function init() {
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   const params = new URLSearchParams(location.search);
   const urlToken = params.get('c');
   TOKEN = urlToken || (location.hash === '#shop' ? null : savedCustomerToken());
@@ -522,6 +684,7 @@ async function drawQR(text) {
       renderLanding();
     }
   } catch (e) {
-    $app.innerHTML = `${header('洗后陪伴')}<div class="card err">加载失败：${esc(e.message || e)}<br><span class="muted">云端模式请检查 config.js 与 Supabase 配置（见上线手册）。</span></div>`;
+    $app.innerHTML = `${header('洗后陪伴')}<div class="card err">加载失败：${esc(e.message || e)}<br><span class="muted">先检查网络，再点重试；还不行就把这行字截图发给店里。</span>
+      <div style="height:12px"></div><button class="primary" style="width:100%" onclick="location.reload()">重试</button></div>`;
   }
 })();
